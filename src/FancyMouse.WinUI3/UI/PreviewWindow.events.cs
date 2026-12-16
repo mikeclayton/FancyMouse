@@ -14,8 +14,10 @@ internal sealed partial class PreviewWindow
     private void InitializeEvents()
     {
         this.Activated += this.PreviewWindow_Activated;
+        this.Closed += (_, _) => this.spotlightOverlay.Dispose();
         this.PreviewPane.NavigateTo += this.PreviewPane_NavigateTo;
         this.PreviewPane.Cancel += this.PreviewPane_Cancel;
+        this.PreviewPane.HoverTargetChanged += this.PreviewPane_HoverTargetChanged;
     }
 
     private void PreviewWindow_Activated(object sender, WindowActivatedEventArgs e)
@@ -51,6 +53,24 @@ internal sealed partial class PreviewWindow
 
         MouseHelper.SetCursorPosition(e.Location);
         this.HideWindow();
+    }
+
+    /// <summary>
+    /// Moves the desktop spotlight to wherever the pointer is aimed on the preview. Only local
+    /// screens have an overlay - a remote device's screens have nothing here to light up.
+    /// </summary>
+    private void PreviewPane_HoverTargetChanged(object? sender, HoverTargetChangedEventArgs e)
+    {
+        var location = (e.Device?.Localhost == true) ? e.Location : null;
+        try
+        {
+            this.spotlightOverlay.SetSpotlight(location);
+        }
+        catch (Exception ex)
+        {
+            // SPIKE: never let the overlay break the preview itself
+            this.Logger.Error(ex, "failed to update the spotlight overlay");
+        }
     }
 
     private void PreviewPane_Cancel(object? sender, EventArgs e)

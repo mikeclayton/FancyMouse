@@ -31,7 +31,7 @@ public static class Win32Helper
         return window;
     }
 
-    private static Win32WindowClass RegisterWindowClass(string className, Win32WindowProc.WindowProcDelegate windowProcDelegate)
+    internal static Win32WindowClass RegisterWindowClass(string className, Win32WindowProc.WindowProcDelegate windowProcDelegate)
     {
         ArgumentNullException.ThrowIfNullOrEmpty(className);
         ArgumentNullException.ThrowIfNull(windowProcDelegate);

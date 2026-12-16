@@ -58,6 +58,13 @@ internal sealed partial class PreviewWindow
             displayInfo = DeviceHelper.GetDisplayInfo();
         }
 
+        // only local screens get a spotlight overlay - see PreviewPane_HoverTargetChanged
+        var spotlightAreas = displayInfo.Devices
+            .Where(device => device.Localhost)
+            .SelectMany(device => device.Screens)
+            .Select(screen => screen.DisplayArea)
+            .ToList();
+
         var activatedScreen = displayInfo.Devices[0].GetScreenFromPoint(activatedLocation);
         if (activatedScreen is null)
         {
@@ -168,9 +175,12 @@ internal sealed partial class PreviewWindow
 
             using (this.Telemetry.BeginTimer(new { }, "ShowWindowAsync"))
             {
-                await this.ShowWindowAsync(windowRegion.X, windowRegion.Y, windowRegion.Width, windowRegion.Height, windowRegion.CornerRadius, cancellation.Token)
+                await this.ShowWindowAsync(windowRegion.X, windowRegion.Y, windowRegion.Width, windowRegion.Height, windowRegion.CornerRadius, spotlightAreas, cancellation.Token)
                     .ConfigureAwait(false);
             }
+
+            // not awaited - see IncludeSpotlightOverlayInCaptureAsync
+            _ = this.IncludeSpotlightOverlayInCaptureAsync(allCaptureTasks, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -215,6 +225,7 @@ internal sealed partial class PreviewWindow
     {
         // clip to an empty region rather than AppWindow.Hide() - see ApplyEmptyRectRegion's remarks
         this.ApplyEmptyRectRegion();
+        this.HideSpotlightOverlay();
         this.ClearPreview();
     }
 
@@ -232,7 +243,7 @@ internal sealed partial class PreviewWindow
     /// <paramref name="width"/> x <paramref name="height"/> at (<paramref name="x"/>, <paramref name="y"/>)
     /// with a curved corner mask.
     /// </summary>
-    private async Task ShowWindowAsync(int x, int y, int width, int height, int cornerRadius, CancellationToken cancellationToken)
+    private async Task ShowWindowAsync(int x, int y, int width, int height, int cornerRadius, IReadOnlyList<RectangleInfo> spotlightAreas, CancellationToken cancellationToken)
     {
         await this.InvokeOnUiThreadAsync(
             () =>
@@ -264,7 +275,84 @@ internal sealed partial class PreviewWindow
                 // we have to activate the window to make sure the deactivate event fires
                 this.Activate();
                 this.FocusPreviewPane();
+
+                // in the same dispatch as the reveal above, so the dim layer and the preview
+                // appear together rather than a frame apart
+                this.ShowSpotlightOverlay(spotlightAreas);
             }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Makes the spotlight overlay visible to screen recorders once every screen's capture has
+    /// finished.
+    /// </summary>
+    /// <remarks>
+    /// The overlay is shown straight away alongside the preview, but some screens' captures can
+    /// still be running at that point - so it starts out excluded from screen capture (see
+    /// <see cref="SpotlightOverlay.Show"/>), keeping the dim layer out of our own screenshots.
+    /// That exclusion applies to every capture api though, screen recorders included, so as
+    /// soon as our captures are done it's lifted again.
+    ///
+    /// Not awaited by <see cref="ShowPreviewAsync"/>, for the same reason it doesn't wait on
+    /// backfill captures itself - and capture failures are logged by
+    /// <see cref="ObserveAndDisposeAsync"/>, so this only cares that they've finished.
+    /// </remarks>
+    private async Task IncludeSpotlightOverlayInCaptureAsync(IEnumerable<Task> captureTasks, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.WhenAll(captureTasks)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+            await this.InvokeOnUiThreadAsync(
+                () =>
+                {
+                    // the preview may have been closed (or superseded) while we waited - the
+                    // next activation's Show excludes it from capture again anyway, but there's
+                    // no point touching windows that are hidden
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    this.spotlightOverlay.IncludeInCapture();
+                }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Error(ex, "failed to make the spotlight overlay visible to screen capture");
+        }
+    }
+
+    private void ShowSpotlightOverlay(IReadOnlyList<RectangleInfo> spotlightAreas)
+    {
+        try
+        {
+            // directly below this window, so the preview stays on top of the dim layer
+            if (!this.spotlightOverlay.Show(spotlightAreas, (nint)this.hWnd))
+            {
+                // SPIKE: e.g. pre-2004 Windows - screens still being captured will pick up the
+                // dim layer. Not worth handling until we know it matters.
+                this.Logger.Warn("couldn't exclude the spotlight overlay from screen capture");
+            }
+        }
+        catch (Exception ex)
+        {
+            // SPIKE: never let the overlay stop the preview itself from showing
+            this.Logger.Error(ex, "failed to show the spotlight overlay");
+        }
+    }
+
+    private void HideSpotlightOverlay()
+    {
+        try
+        {
+            this.spotlightOverlay.Hide();
+        }
+        catch (Exception ex)
+        {
+            this.Logger.Error(ex, "failed to hide the spotlight overlay");
+        }
     }
 
     /// <summary>

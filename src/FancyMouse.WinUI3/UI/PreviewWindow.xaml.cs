@@ -1,4 +1,5 @@
 using FancyMouse.Telemetry;
+using FancyMouse.Windows.Spotlight;
 using FancyMouse.WinUI3.Internal.Helpers;
 
 using Microsoft.UI.Xaml;
@@ -10,6 +11,10 @@ namespace FancyMouse.WinUI3.UI;
 /// <summary>
 /// An empty window that can be used on its own or navigated to within a Frame.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage(
+    "Reliability",
+    "CA1001:Types that own disposable fields should be disposable",
+    Justification = "A Window's lifetime ends with its Closed event, not Dispose - spotlightOverlay is disposed there (see InitializeEvents).")]
 internal sealed partial class PreviewWindow : Window
 {
     internal PreviewWindow(NLog.ILogger logger, TelemetryContext telemetry, ConfigHelper configHelper)
@@ -43,6 +48,13 @@ internal sealed partial class PreviewWindow : Window
     {
         get;
     }
+
+    /// <summary>
+    /// SPIKE: dims the real desktop while the preview is open, with a spotlight showing where
+    /// the cursor would land for whatever point on the preview the pointer is over. Lives as
+    /// long as this window - it keeps its per-screen windows between activations.
+    /// </summary>
+    private readonly SpotlightOverlay spotlightOverlay = new();
 
     /// <summary>
     /// Used for cancelling an activation of the preview window, and all associated background tasks.

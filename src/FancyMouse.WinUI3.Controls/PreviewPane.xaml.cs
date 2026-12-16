@@ -1,5 +1,6 @@
 using FancyMouse.Drawing.Blurring;
 using FancyMouse.Models.Display;
+using FancyMouse.Models.Drawing;
 using FancyMouse.Models.Layout;
 using FancyMouse.Telemetry;
 
@@ -55,10 +56,19 @@ public sealed partial class PreviewPane : UserControl
     /// </summary>
     private static readonly TimeSpan ContentTransitionDuration = TimeSpan.FromMilliseconds(100);
 
+    /// <summary>
+    /// The last target reported by <see cref="HoverTargetChanged"/>, so pointer moves that
+    /// don't change it aren't reported again.
+    /// </summary>
+    private (DeviceInfo Device, PointInfo Location)? hoverTarget;
+
     public PreviewPane()
     {
         this.InitializeComponent();
         this.PointerPressed += this.PreviewPane_PointerPressed;
+        this.PointerEntered += this.PreviewPane_PointerMoved;
+        this.PointerMoved += this.PreviewPane_PointerMoved;
+        this.PointerExited += this.PreviewPane_PointerExited;
         this.PreviewKeyDown += this.PreviewPane_PreviewKeyDown;
         this.Loaded += this.PreviewPane_Loaded;
         this.Unloaded += this.PreviewPane_Unloaded;
@@ -141,4 +151,12 @@ public sealed partial class PreviewPane : UserControl
     /// without moving the pointer anywhere.
     /// </summary>
     public event EventHandler? Cancel;
+
+    /// <summary>
+    /// Raised when the desktop location the pointer is aimed at changes - i.e. where the cursor
+    /// would land if the user clicked right now - so the host can show it on the real desktop.
+    /// Reports no location when the pointer leaves the screenshots. Uses exactly the same
+    /// mapping as a click (see <see cref="NavigateTo"/>).
+    /// </summary>
+    public event EventHandler<HoverTargetChangedEventArgs>? HoverTargetChanged;
 }

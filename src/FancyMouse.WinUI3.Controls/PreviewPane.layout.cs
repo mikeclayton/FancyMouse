@@ -21,6 +21,11 @@ public sealed partial class PreviewPane
 
     private void ApplyLayout(PreviewLayout? layout)
     {
+        // a new (or no) layout invalidates whatever the pointer was last over - forget it, so
+        // the first pointer event over the new layout is reported even if it maps to the same
+        // desktop location as before
+        this.hoverTarget = null;
+
         if (layout is null)
         {
             this.ScreensCanvas.Children.Clear();

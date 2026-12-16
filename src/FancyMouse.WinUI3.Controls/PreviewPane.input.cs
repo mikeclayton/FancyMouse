@@ -1,3 +1,4 @@
+using FancyMouse.Models.Display;
 using FancyMouse.Models.Drawing;
 using FancyMouse.Models.Layout;
 
@@ -30,10 +31,65 @@ public sealed partial class PreviewPane
             return;
         }
 
+        var target = this.GetPointerTarget(pointerPoint);
+        if (target is not { } clicked)
+        {
+            return;
+        }
+
+        this.NavigateTo?.Invoke(this, new NavigateToEventArgs(clicked.Device, clicked.Location));
+    }
+
+    private void PreviewPane_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.Pointer.PointerDeviceType.Equals(PointerDeviceType.Mouse))
+        {
+            return;
+        }
+
+        this.SetHoverTarget(this.GetPointerTarget(e.GetCurrentPoint(this)));
+    }
+
+    private void PreviewPane_PointerExited(object sender, PointerRoutedEventArgs e)
+        => this.SetHoverTarget(null);
+
+    /// <summary>
+    /// Raises <see cref="HoverTargetChanged"/>, but only when the target actually changes -
+    /// pointer moves within the same physical pixel (common when the preview is scaled down a
+    /// long way) aren't worth a redraw on the host's side.
+    /// </summary>
+    private void SetHoverTarget((DeviceInfo Device, PointInfo Location)? target)
+    {
+        var previous = this.hoverTarget;
+        var unchanged = (previous, target) switch
+        {
+            (null, null) => true,
+            ({ } a, { } b) => ReferenceEquals(a.Device, b.Device)
+                && a.Location.X == b.Location.X
+                && a.Location.Y == b.Location.Y,
+            _ => false,
+        };
+        if (unchanged)
+        {
+            return;
+        }
+
+        this.hoverTarget = target;
+        this.HoverTargetChanged?.Invoke(
+            this, new HoverTargetChangedEventArgs(target?.Device, target?.Location));
+    }
+
+    /// <summary>
+    /// Works out which device/screen the pointer is over, and the physical desktop location on
+    /// that screen it corresponds to - shared by clicking and hovering so the spotlight shows
+    /// exactly where a click would land. <see langword="null"/> when it isn't over a screenshot.
+    /// </summary>
+    private (DeviceInfo Device, PointInfo Location)? GetPointerTarget(PointerPoint pointerPoint)
+    {
         var layout = this.Layout;
         if (layout is null)
         {
-            return;
+            return null;
         }
 
         // the pointer position is in DIPs, relative to this control - scale it up to the
@@ -42,35 +98,34 @@ public sealed partial class PreviewPane
         var pointerLocation = new PointInfo((decimal)pointerPoint.Position.X, (decimal)pointerPoint.Position.Y)
             .Scale((decimal)scale);
 
-        // work out which screenshot was clicked, keeping the owning device too
-        var clickedEntry = layout.CanvasLayout.DeviceLayouts
+        // work out which screenshot the pointer is over, keeping the owning device too
+        var targetEntry = layout.CanvasLayout.DeviceLayouts
             .SelectMany(deviceLayout => deviceLayout.ScreenLayouts.Select(
                 screenLayout => (DeviceLayout: deviceLayout, ScreenLayout: screenLayout)))
             .SingleOrDefault(
                 entry => entry.ScreenLayout.ScreenBounds.OuterBounds.Contains(pointerLocation));
-        if (clickedEntry.ScreenLayout is null)
+        if (targetEntry.ScreenLayout is null)
         {
-            return;
+            return null;
         }
 
-        // scale up the click onto the physical screen - the aspect ratio of the screenshot
+        // scale up the pointer position onto the physical screen - the aspect ratio of the screenshot
         // might be distorted compared to the physical screen due to the borders around the
         // screenshot, so we need to work out the target location on the physical screen first
-        var clickedDisplayArea = clickedEntry.ScreenLayout.ScreenInfo.DisplayArea;
-        var clickedLocation = pointerLocation
+        var targetDisplayArea = targetEntry.ScreenLayout.ScreenInfo.DisplayArea;
+        var targetLocation = pointerLocation
             .Stretch(
-                source: clickedEntry.ScreenLayout.ScreenBounds.ContentBounds,
-                target: clickedDisplayArea)
+                source: targetEntry.ScreenLayout.ScreenBounds.ContentBounds,
+                target: targetDisplayArea)
             .Clamp(
                 new(
-                    x: clickedDisplayArea.X + 1,
-                    y: clickedDisplayArea.Y + 1,
-                    width: clickedDisplayArea.Width - 1,
-                    height: clickedDisplayArea.Height - 1))
+                    x: targetDisplayArea.X + 1,
+                    y: targetDisplayArea.Y + 1,
+                    width: targetDisplayArea.Width - 1,
+                    height: targetDisplayArea.Height - 1))
             .Truncate();
 
-        this.NavigateTo?.Invoke(
-            this, new NavigateToEventArgs(clickedEntry.DeviceLayout.DeviceInfo, clickedLocation));
+        return (targetEntry.DeviceLayout.DeviceInfo, targetLocation);
     }
 
     /// <summary>
